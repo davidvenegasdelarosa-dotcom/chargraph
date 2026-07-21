@@ -3,11 +3,41 @@
 #include <stdlib.h>
 #define APRENDIZAJE 0.01 //Tasa de aprendizaje: marca el ritmo de aprendizaje
 
-__global__ void obtenerLogits(float * logits, float 
+//Funciones auxiliares para inicializar en 0 la libreta de contexto, tanto en la cpu  como en la gpu
+void inicializarLibreta(float * libreta) for(int i = 0; i < 64; i++) libreta[i] = 0.0f;
+
+__global__ void inicializarLibreta(float * libreta){
+	int i = threadIdx.x;
+	libreta[i] = 0.0f;
+}
+
+__global__ void obtenerLogits(float * logits, float * salida, float * libreta){
+	int i =  threadIdx.x;
+	int sumatorio = 0;
+	for(int indice = 0; indice < 64; indice++) sumatorio += salida[i + indice] * libreta[indice];
+	logits[i] = sumatorio;
+}
+
+__global__ void  actualizarLibreta(float * libreta, float * entrada, float * recurrente, unsigned char semilla){
+	int i = threadIdx.x;
+	float auxiliar = 0.0f;
+	for(int j = 0; j < 64; j++) auxiliar += recurrente[i*64 + j] * libreta[j];
+	libreta[i] = __tanhf(entrada[semilla] + auxiliar);
+}
 
 
-
-unsigned char maximo(
+//funcion auxiliar para obtener el caracter mas probablauxiliar para obtener el caracter mas probablee
+unsigned char maximo(float * logits){
+	float aux = -2;
+	int devolver = -1;
+	for(int i = 0; i < 256; i++){
+		if(aux < logits[i]){
+			aux = logits[i];
+			devolver = i;
+		}
+	}
+	return devolver;
+}
 
 int main(void){
 
@@ -24,7 +54,7 @@ int main(void){
 		//Reservamos la memoria suficiente
 		uint8_t * arrayLibro = (uint8_t*)malloc(tamano);
 
-		if(!arrayLibro){
+		if(arrayLibro==NULL){
 			printf("Error asignando memoria ram");
 			fclose(libro);
 			return NULL;
@@ -56,14 +86,14 @@ int main(void){
 		cudaMalloc((void**)dPrediccion, 32*sizeof(unsigned char));
 		
 		//Inicializamos cada una de las variables
-		for(int i = 0; i < 64; i++) libreta[i] = 0;
+		inicializarLibreta(libreta); //Usamos una funcion auxiliar ya que usaremos esta funcion mas adelante de nuevo
 	       	for(int i = 0; i < 256*64; i++) entrada[i] = ((float)rand()/RAND_MAX) * 0.2f - 0.1f;
 		for(int i = 0; i < 256*64; i++) salida[i] = ((float)rand()/RAND_MAX) * 0.2f - 0.1f;
 		for(int i = 0; i < 256; i++) logits[i] = 0; //No es necesario, pero para eliminar basura la inicializamos
 		for(int i = 0; i < 64*64; i++) recurrente[i] = ((float)rand()/RAND_MAX) * 0.2f - 0.1f;
 
 		//Copiamos todos los valores a la gpu
-		cudaMemcpy(dLibreta, libreta, 64*sizeof(float), cudaMemcpyHostToDevice);
+		inicializarLibreta<<<1, 64>>>(dLibreta);
 		cudaMemcpy(dEntrada, entrada, 256*64*sizeof(float), cudaMemcpyHostToDevice);
 		cudaMemcpy(dLogits, logits, 256*sizeof(float), cudaMemcpyHostToDevice);
 		cudaMemcpy(dRecurrente, recurrente, 64*64*sizeof(float), cudaMemcpyHostToDevice);
@@ -78,9 +108,16 @@ int main(void){
 		while(i < tamano){
 			int j = 0;
 			while(j < 32){
-				
-		
-
+				actualizarLibreta<<<1, 64>>>(dLibreta, );
+				obtenerLogits<<<1, 256>>>(dLogits, dSalida, dLibreta); //Lanzamos un bloque de 256 hilos, uno por cada elemento ascii
+				cudaMemcpy(logits, dLogits, 256*sizeof(float), cudaMemcpyDeviceToHost);
+				prediccion[j] = maximo(logits); //Obtenemos el caracter mas probable
+				j++;
+			}
+			inicializarLibreta(libreta);
+			inicializarLibreta<<<1, 64>>>(dLibreta);
+			i += 32;
+		}
 
 		fclose(libro);
 	}
