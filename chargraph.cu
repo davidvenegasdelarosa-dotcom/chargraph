@@ -3,6 +3,12 @@
 #include <stdlib.h>
 #define APRENDIZAJE 0.01 //Tasa de aprendizaje: marca el ritmo de aprendizaje
 
+__global__ void obtenerLogits(float * logits, float 
+
+
+
+unsigned char maximo(
+
 int main(void){
 
 	srand(time(NULL)); //Iniciamos la semilla para aleatoriedad
@@ -29,6 +35,8 @@ int main(void){
 		float logits[256]; //Contendra la probabilidad de prediccion de cada caracter ascii
 		float recurrente[64*64]; //Este array propagara la informacion antigua de la libreta a la nueva
 		float salida[256*64]; //proyecta la libreta  de  64 flotantes a las 256 letras posibles
+		unsigned char prediccion[32]; //Contendra la prediccion de los siguientes 32 caracteres
+
 		
 		//IMPORTANTE: Debemos saltarnos algun tipo de cabecera del fichero
 		float * dLibreta;
@@ -36,6 +44,7 @@ int main(void){
 		float * dLogits;
 		float * dRecurrente;
 		float * dSalida;
+		unsigned char * dPrediccion;
 		unsigned char * dLibro;
 		
 		cudaMalloc((void**)&dLibreta, 64*sizeof(float));
@@ -44,6 +53,7 @@ int main(void){
 		cudaMalloc((void**)dRecurrente, 64*64*sizeof(float));
 		cudaMalloc((void**)dSalida, 256*64*sizeof(float));
 		cudaMalloc((void**)dLibro, tamano*sizeof(unsigned char));
+		cudaMalloc((void**)dPrediccion, 32*sizeof(unsigned char));
 		
 		//Inicializamos cada una de las variables
 		for(int i = 0; i < 64; i++) libreta[i] = 0;
@@ -59,6 +69,17 @@ int main(void){
 		cudaMemcpy(dRecurrente, recurrente, 64*64*sizeof(float), cudaMemcpyHostToDevice);
 		cudaMemcpy(dSalida, salida, 256*64*sizeof(float), cudaMemcpyHostToDevice);
 		cudaMemcpy(dLibro, arrayLibro, tamano*sizeof(unsigned char), cudaMemcpyHostToDevice);
+
+		//Usaremos una ventana de 32 elementos para evitar llamar al kernel de cuda para cada caracter, y asi hacer una llamada por cada 32 caracteres
+		unsigned char window = 32;
+		unsigned char locate = 0; //Lo usaremos para indicar cuanto debemos sumar al puntero del libro
+		
+		int i = 0;
+		while(i < tamano){
+			int j = 0;
+			while(j < 32){
+				
+		
 
 
 		fclose(libro);
