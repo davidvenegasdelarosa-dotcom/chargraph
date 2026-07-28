@@ -16,7 +16,7 @@ __global__ void obtenerLogits(float * logits, float * salida, float * libreta, u
 	int i =  threadIdx.x;
 	float sumatorio = 0;
 	for(int indice = 0; indice < 64; indice++) sumatorio += salida[i*64 + indice] * libreta[i*64 + indice];
-	logits[caso*32 + i] = sumatorio;
+	logits[caso*256 + i] = sumatorio;
 }
 
 __global__ void  actualizarLibreta(float * libreta, float * entrada, float * recurrente, unsigned char semilla, unsigned char caso){
@@ -27,9 +27,11 @@ __global__ void  actualizarLibreta(float * libreta, float * entrada, float * rec
 }
 
 //Kerner cuda para entrenar el modelo rnn, basicamente corregir los posibles errores producidos durante el entrenamiento
-__global__ void entrenarRNN(unsigned char * real, unsigned char * prediccion, float * entrada, float * salida, float * recurrente, float * libreta){
-	int i = threadIdx.x;
-	
+__global__ void entrenarRNN(unsigned char * real, unsigned char * prediccion, float * entrada, float * salida, float * recurrente, float * libreta, float * logits){
+	unsigned char i = threadIdx.x;
+	unsigned char indice = 0;
+	__shared__ float diferencia[32*256];
+	for(unsigned char indice = 0; indice < 32; indice++) diferencia[indice*256 + i] = (real[indice] == prediccion[indice]) ? logit[indice*256 + i] - 1 : logit[indice*256 + i];
 
 }
 
