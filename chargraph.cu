@@ -12,31 +12,26 @@ __global__ void inicializarLibreta(float * libreta){
 	libreta[bloque*1024 + hilo] = 0.0f;
 }
 
-__global__ void obtenerLogits(float * logits, float * salida, float * libreta){
+__global__ void obtenerLogits(float * logits, float * salida, float * libreta, unsigned char caso){
 	int i =  threadIdx.x;
 	float sumatorio = 0;
 	for(int indice = 0; indice < 64; indice++) sumatorio += salida[i*64 + indice] * libreta[i*64 + indice];
-	logits[i] = sumatorio;
+	logits[caso*32 + i] = sumatorio;
 }
 
-__global__ void  actualizarLibreta(float * libreta, float * entrada, float * recurrente, unsigned char semilla, unsigned char indice){
+__global__ void  actualizarLibreta(float * libreta, float * entrada, float * recurrente, unsigned char semilla, unsigned char caso){
 	int i = threadIdx.x;
 	float auxiliar = 0.0f;
-	for(int j = 0; j < 64; j++) auxiliar += recurrente[i*64 + j] * libreta[indice*64 + j];
-	libreta[(indice+1)*64 + i] = __tanhf(entrada[semilla*64 + i] + auxiliar); //Pasamos al siguiente cuerpo de 64 flotantes 
+	for(int j = 0; j < 64; j++) auxiliar += recurrente[i*64 + j] * libreta[caso*64 + j];
+	libreta[(caso+1)*64 + i] = __tanhf(entrada[semilla*64 + i] + auxiliar); //Pasamos al siguiente cuerpo de 64 flotantes 
 }
 
 //Kerner cuda para entrenar el modelo rnn, basicamente corregir los posibles errores producidos durante el entrenamiento
 __global__ void entrenarRNN(unsigned char * real, unsigned char * prediccion, float * entrada, float * salida, float * recurrente, float * libreta){
 	int i = threadIdx.x;
 	
-}
 
-/*Borrador de entrenamiento en cpu
-void entrenarRNN_CPU(unsigned char * real, unsigned char * prediccion, float * entrada, float * salida * float * recurrente, float * libreta){
-	for(int i = 0; i < 32; i++){
-		//double error = (prediccion[i] == real[i]) ? salida[]
-}*/
+}
 
 //funcion auxiliar para obtener el caracter mas probablauxiliar para obtener el caracter mas probablee
 unsigned char maximo(float * logits){
@@ -78,7 +73,7 @@ int main(void){
 
 		float libreta[32*64]; //Para recordar el contexto de lo analizado anteriormente
 		float entrada[256*64]; //Caracteres con ascii, cada una tiene su propia libreta
-		float logits[256]; //Contendra la probabilidad de prediccion de cada caracter ascii
+		float logits[32*256]; //Contendra la probabilidad de prediccion de cada caracter ascii en cada una de las predicciones
 		float recurrente[64*64]; //Este array propagara la informacion antigua de la libreta a la nueva
 		float salida[256*64]; //proyecta la libreta  de  64 flotantes a las 256 letras posibles
 		unsigned char prediccion[32]; //Contendra la prediccion de los siguientes 32 caracteres
@@ -98,7 +93,7 @@ int main(void){
 		
 		cudaMalloc((void**)&dLibreta, 32*64*sizeof(float));
 		cudaMalloc((void**)&dEntrada, 256*64*sizeof(float));
-		cudaMalloc((void**)&dLogits, 256*sizeof(float));
+		cudaMalloc((void**)&dLogits, 32*256*sizeof(float));
 		cudaMalloc((void**)&dRecurrente, 64*64*sizeof(float));
 		cudaMalloc((void**)&dSalida, 256*64*sizeof(float));
 		cudaMalloc((void**)&dLibro, tamano*sizeof(unsigned char));
@@ -109,13 +104,13 @@ int main(void){
 		inicializarLibreta(libreta); //Usamos una funcion auxiliar ya que usaremos esta funcion mas adelante de nuevo
 	       	for(int i = 0; i < 256*64; i++) entrada[i] = ((float)rand()/RAND_MAX) * 0.2f - 0.1f;
 		for(int i = 0; i < 256*64; i++) salida[i] = ((float)rand()/RAND_MAX) * 0.2f - 0.1f;
-		for(int i = 0; i < 256; i++) logits[i] = 0; //No es necesario, pero para eliminar basura la inicializamos
+		for(int i = 0; i < 32*256; i++) logits[i] = 0; //No es necesario, pero para eliminar basura la inicializamos
 		for(int i = 0; i < 64*64; i++) recurrente[i] = ((float)rand()/RAND_MAX) * 0.2f - 0.1f;
 
 		//Copiamos todos los valores a la gpu
 		inicializarLibreta<<<2, 1024>>>(dLibreta);
 		cudaMemcpy(dEntrada, entrada, 256*64*sizeof(float), cudaMemcpyHostToDevice);
-		cudaMemcpy(dLogits, logits, 256*sizeof(float), cudaMemcpyHostToDevice);
+		cudaMemcpy(dLogits, logits, 32*256*sizeof(float), cudaMemcpyHostToDevice);
 		cudaMemcpy(dRecurrente, recurrente, 64*64*sizeof(float), cudaMemcpyHostToDevice);
 		cudaMemcpy(dSalida, salida, 256*64*sizeof(float), cudaMemcpyHostToDevice);
 		cudaMemcpy(dLibro, arrayLibro, tamano*sizeof(unsigned char), cudaMemcpyHostToDevice);
@@ -126,11 +121,11 @@ int main(void){
 		
 		int i = 0;
 		while(i < tamano){
-			int j = 0;
+			unsigned char j = 0;
 			semilla = arrayLibro[i];
 			while(j < 32){ //Recorremos un bucle para rellenar la ventana de 32 predicciones
 				actualizarLibreta<<<1, 64>>>(dLibreta, dEntrada, dRecurrente, semilla, j); //La semilla en este caso sera el siguiente de la secuencia de 32 caracteres que hayamos hecho anteriormente, en el caso base sera simplemente la posicion 0 
-				obtenerLogits<<<1, 256>>>(dLogits, dSalida, dLibreta); //Lanzamos un bloque de 256 hilos, uno por cada elemento ascii
+				obtenerLogits<<<1, 256>>>(dLogits, dSalida, dLibreta, j); //Lanzamos un bloque de 256 hilos, uno por cada elemento ascii, usamos una variable para sobreescribir solamente el caso correspondiente
 				cudaMemcpy(logits, dLogits, 256*sizeof(float), cudaMemcpyDeviceToHost);
 				prediccion[j] = maximo(logits); //Obtenemos el caracter mas probable
 				real[j] = semilla = arrayLibro[locate +j]; //Guardamos el caracter real que estamos intentando predecir en ese momento
