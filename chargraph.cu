@@ -6,6 +6,26 @@
 //Funciones auxiliares para inicializar en 0 la libreta de contexto, tanto en la cpu  como en la gpu
 void inicializarLibreta(float * libreta) for(int i = 0; i < 32*64; i++) libreta[i] = 0.0f;
 
+__device__ void reiniciarEntradaSalida(float * entrada, float * salida);
+__device__ void reiniciarRecurrente(float * recurrente);
+
+__global__ void reiniciarGradientes(float * entrada, float * salida, float * recurrrente){
+	reiniciarEntradaSalida(entrada, salida);
+	reiniciarRecurrente(recurrente);
+}
+
+__device__ void reiniciarEntradaSalida(float * entrada, float * salida){
+	int hilo = threadIdx.x;
+	int bloque = blockIdx.x;
+	if(bloque * 256 + hilo < 256*64) entrada[bloque*256+hilo] = salida[bloque*256+hilo] = 0.0f;
+}
+
+__device__ void reiniciarRecurrente(float * recurrente){
+	int hilo = threadIdx.x;
+	int bloque = blockIdx.x;
+	if(bloque * 64 + hilo < 64*64) recurrente[bloque*64+hilo] = 0.0f;
+}
+
 __global__ void inicializarLibreta(float * libreta){
 	int hilo = threadIdx.x;
 	int bloque = blockIdx.x;
@@ -32,8 +52,9 @@ __global__ void entrenarRNN(unsigned char * real, float * entrada, float * salid
 	__shared__ float diferencia[32*256]; //Contiene el porcentaje de acierto / error
 	__shared__ float  delta[64*2]; //Error calculado de la libreta en el paso t y t+1 (por eso es 2 veces 64 en lugar de solo 64)
 	for(unsigned char indice = 0; indice < 32; indice++) diferencia[indice*256 + i] = (real[indice] == i) ? logits[indice*256 + i] - 1.0f : logits[indice*256 + i]; //Comprobamos que el hilo actual sea el caracter correcto
-	
-
+	//Gradiente de la matriz salida
+	float sumatorioSalida = 0.0f;
+	for(unsigned char indice = 0; indice < 32; indice++) sumatorioSalida += diferencia[indice * 256 + i] * libreta[];
 }
 
 //funcion auxiliar para obtener el caracter mas probable
@@ -119,6 +140,7 @@ int main(void){
 
 		//Copiamos todos los valores a la gpu
 		inicializarLibreta<<<2, 1024>>>(dLibreta);
+		reiniciarGradientes<<<64, 256>>>(gradEntrada, gradSalida, gradRecurrente);
 		cudaMemcpy(dEntrada, entrada, 256*64*sizeof(float), cudaMemcpyHostToDevice);
 		cudaMemcpy(dLogits, logits, 32*256*sizeof(float), cudaMemcpyHostToDevice);
 		cudaMemcpy(dRecurrente, recurrente, 64*64*sizeof(float), cudaMemcpyHostToDevice);
@@ -146,7 +168,8 @@ int main(void){
 
 			//Debemos de volver a poner en 0 la libreta, ya que el contexto actual sobre el que entrenamos nuestro modelo se vuelve nulo
 			inicializarLibreta(libreta);
-			inicializarLibreta<<<1, 32*64>>>(dLibreta);
+			inicializarLibreta<<<2, 1024>>>(dLibreta);
+			reiniciarGradientes<<<64, 256>>>(gradEntrada, gradSalida, gradRecurrente);
 			i += 32;
 			locate += 32;
 		}
