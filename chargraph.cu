@@ -27,12 +27,9 @@ __global__ void  actualizarLibreta(float * libreta, float * entrada, float * rec
 }
 
 //Kerner cuda para entrenar el modelo rnn, basicamente corregir los posibles errores producidos durante el entrenamiento
-__global__ void entrenarRNN(unsigned char * real, float * entrada, float * salida, float * recurrente, float * libreta, float * logits){
+__global__ void entrenarRNN(unsigned char * real, float * entrada, float * salida, float * recurrente, float * libreta, float * logits, float * gradEntrada, float * gradSalida, float * gradRecurrente){
 	unsigned char i = threadIdx.x;
 	__shared__ float diferencia[32*256]; //Contiene el porcentaje de acierto / error
-	__shared__ float dEntrada[256*64]; //Acumulador de culpa para el array entrada
-	__shared__ float dSalida[256*64]; //Similar para salida
-	__shared__ float dRecurrente[64*64]; //Similar para recurrente
 	__shared__ float  delta[64*2]; //Error calculado de la libreta en el paso t y t+1 (por eso es 2 veces 64 en lugar de solo 64)
 	for(unsigned char indice = 0; indice < 32; indice++) diferencia[indice*256 + i] = (real[indice] == i) ? logits[indice*256 + i] - 1.0f : logits[indice*256 + i]; //Comprobamos que el hilo actual sea el caracter correcto
 	
@@ -70,7 +67,7 @@ int main(void){
 		if(arrayLibro==NULL){
 			printf("Error asignando memoria ram");
 			fclose(libro);
-			return NULL;
+			return 1;
 		} 
 
 		fread(arrayLibro, 1, tamano, libro);
@@ -93,9 +90,13 @@ int main(void){
 		float * dLogits;
 		float * dRecurrente;
 		float * dSalida;
+		float * gradEntrada;
+		float * gradSalida;
+		float * gradRecurrente;
 		unsigned char * dPrediccion;
 		unsigned char * dLibro;
 		unsigned char * dReal;
+
 		
 		cudaMalloc((void**)&dLibreta, 32*64*sizeof(float));
 		cudaMalloc((void**)&dEntrada, 256*64*sizeof(float));
@@ -105,6 +106,9 @@ int main(void){
 		cudaMalloc((void**)&dLibro, tamano*sizeof(unsigned char));
 		cudaMalloc((void**)&dPrediccion, 32*sizeof(unsigned char));
 		cudaMalloc((void**)&dReal, 32*sizeof(unsigned char));
+		cudaMalloc((void**)&gradEntrada, 256*64*sizeof(float));
+		cudaMalloc((void**)&gradSalida, 256*64*sizeof(float));
+		cudaMalloc((void**)&gradRecurrente, 64*64*sizeof(float));
 		
 		//Inicializamos cada una de las variables
 		inicializarLibreta(libreta); //Usamos una funcion auxiliar ya que usaremos esta funcion mas adelante de nuevo
@@ -132,14 +136,13 @@ int main(void){
 			while(j < 32){ //Recorremos un bucle para rellenar la ventana de 32 predicciones
 				actualizarLibreta<<<1, 64>>>(dLibreta, dEntrada, dRecurrente, semilla, j); //La semilla en este caso sera el siguiente de la secuencia de 32 caracteres que hayamos hecho anteriormente, en el caso base sera simplemente la posicion 0 
 				obtenerLogits<<<1, 256>>>(dLogits, dSalida, dLibreta, j); //Lanzamos un bloque de 256 hilos, uno por cada elemento ascii, usamos una variable para sobreescribir solamente el caso correspondiente
-				cudaMemcpy(logits, dLogits, 256*sizeof(float), cudaMemcpyDeviceToHost);
 				real[j] = semilla = arrayLibro[locate +j]; //Guardamos el caracter real que estamos intentando predecir en ese momento
 				j++;
 			}
 			cudaMemcpy(dReal, real, 32*sizeof(unsigned char), cudaMemcpyHostToDevice);
 			//cudaMemcpy(dPrediccion, prediccion, 32*sizeof(unsigned char), cudaMemcpyHostToDevice); No es necesario el array de prediccion para el entrenamiento
 
-			//entrenarRNN<<<>>>(dReal, dEntrada, dSalida, dRecurrente, dLibreta);
+			//entrenarRNN<<<>>>(dReal, dEntrada, dSalida, dRecurrente, dLibreta, gradEntrada, gradSalida, gradRecurrente);
 
 			//Debemos de volver a poner en 0 la libreta, ya que el contexto actual sobre el que entrenamos nuestro modelo se vuelve nulo
 			inicializarLibreta(libreta);
